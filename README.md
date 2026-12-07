@@ -10,6 +10,10 @@ Almost all "build your own Docker" tools are focused only on isolation. `sentri`
 ## Demo — catching a simulated compromise
 
 
+https://github.com/user-attachments/assets/81330a24-d4e7-4c19-8713-2d5462a9a52e
+
+
+
 The scenario: train the base from the benign "app" and then test two workloads on-the-fly under live monitoring: **the same benign app** (no alerts) and the **malicious workload**, which calls home and manipulates a file. Identical runtime, but different outcome for each:
 *(Bold-red alert lines are how they appear in an actual terminal. This excerpt
 is exemplary only — substitute with your actual output if you prefer so.)*
