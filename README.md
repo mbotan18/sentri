@@ -1,34 +1,19 @@
 # sentri
+**The smallest possible container runtime crafted from scratch in Go — Linux namespaces, cgroups v2, and filesystem isolation — plus an embedded syscall-based anomaly detection system that monitors how each image behaves normally and alerts any deviation in real-time.** 
 
-**A minimal container runtime built from scratch in Go — Linux namespaces,
-cgroups v2, and filesystem isolation — with an integrated syscall-level anomaly
-detector that learns each image's "normal" behaviour and flags deviations in
-real time.**
+Almost all "build your own Docker" tools are focused only on isolation. `sentri` goes further and provides a security mechanism *inside* the runtime itself: it audits all syscalls made by containers, learns their profiles per image, and detects anomalies at run-time when containers start deviating from their profiles — a dedicated, small-footprint intrusion-detection system similar to [Falco](https://falco.org/). > ⚠️ 
 
-Most "build your own Docker" projects stop at isolation. `sentri` adds a security
-layer *inside* the runtime: it traces every syscall a container makes, learns a
-baseline profile per image, and raises live alerts when a running container steps
-outside that profile — a purpose-built, lightweight intrusion-detection system in
-the spirit of [Falco](https://falco.org/), rather than isolation with security
-bolted on afterwards.
-
-> ⚠️ **Linux + root required.** `sentri` uses `clone()` namespace flags, cgroups
-> v2, `pivot_root`, and `ptrace` — Linux-only kernel features. It does **not** run
-> on macOS or Windows. Run it on a real Linux machine, VM, or cloud instance, as
-> **root / with `sudo`** (namespace and cgroup operations need `CAP_SYS_ADMIN`).
-> Syscall decoding is **x86-64 (amd64)**-specific.
+**Linux + root required.** `sentri` relies on `clone()` namespace options, cgroups > v2, `pivot_root`, and `ptrace` — all Linux-specific kernel interfaces. It is **not > portable** to macOS or Windows. You should run it on a Linux host, virtual or > cloud machine with the proper permissions, **as root / with `sudo`** (operations with > namespaces and cgroups require `CAP_SYS_ADMIN`). Syscall decoding works only on > **x86-64 (amd64)** platforms.
 
 ---
 
 ## Demo — catching a simulated compromise
 
-▶️ **Watch the 30-second demo:** <!-- REPLACE: paste your screen-recording link here -->
-_(recording link — see "Adding the demo recording" below)_
 
-The scenario: train a baseline from a benign "app", then run two workloads under
-live monitoring — the **same benign app** (no alerts), and a **compromised
-payload** that phones home and tampers with a file. Same runtime, opposite
-verdicts:
+The scenario: train the base from the benign "app" and then test two workloads on-the-fly under live monitoring: **the same benign app** (no alerts) and the **malicious workload**, which calls home and manipulates a file. Identical runtime, but different outcome for each:
+*(Bold-red alert lines are how they appear in an actual terminal. This excerpt
+is exemplary only — substitute with your actual output if you prefer so.)*
+
 
 ```text
 $ sudo ./sentri run --monitor webapp /bin/sh /normal.sh
@@ -45,19 +30,13 @@ payload: done
 ✗ 3 anomalous syscall(s) across 3 type(s): [chmod connect socket]
 ```
 
-*(The alert lines render bold-red in a real terminal. Excerpt above is
-representative — swap in your captured output if you prefer verbatim.)*
+*(Bold-red alert lines are how they appear in an actual terminal. This excerpt
+is exemplary only — substitute with your actual output if you prefer so.)* ---
 
----
-
-## What this demonstrates
-
-- **OS/kernel fundamentals:** namespaces, cgroups v2, `pivot_root`, `ptrace` —
-  used directly via syscalls, no container libraries.
-- **A security-engineering angle:** behavioural baselining and anomaly detection,
-  built into the runtime rather than added alongside it.
-- **Honest engineering:** the code is heavily commented to be *explained and
-  defended* — including its limitations (see the end of this README).
+## Demonstrations of
+- **OS and kernel concepts:** namespaces, cgroups v2, `pivot_root`, `ptrace` — all used in low-level syscalls, without containers libraries. 
+- **Security engineering point-of-view:** behavioral baseline and anomaly detection, implemented right into the runtime, and not added onto.
+ **Good engineering practice:** comments are generous in order to explain and defend. (See the bottom of this README for details on that.)
 
 It is a **demonstration of understanding, not a hardened production sandbox.**
 
@@ -98,30 +77,16 @@ flowchart TD
 
 ## How the anomaly detection works (plain language)
 
-Security detection comes in two flavours. **Signature-based** detection looks for
-known-bad patterns (a specific malware hash, a known exploit string) — precise,
-but blind to anything new. **Anomaly-based** (behavioural) detection instead
-learns what *normal* looks like and flags anything that deviates — it can catch
-novel attacks, at the cost of needing a good "normal" model.
+There are two types of security detection techniques. **Signature-based** detection technique involves searching for known bad signatures (malware hash, exploit signature), which is highly accurate but cannot detect any new threat. **Anomaly-based** (behavior-based) detection technique involves learning the definition of normal and checking anything abnormal — such threats can be detected but require the right definition of normality.
 
-`sentri` is anomaly-based, applied at the **syscall** level:
+`sentri` is an anomaly detection technique working on the **syscall** level:
 
-1. **Learn.** `sentri train <image>` runs a known-good workload, traces every
-   syscall, and records which syscalls that image makes and how often — its
-   "normal" profile (`baselines/<image>.json`).
-2. **Detect.** `sentri run --monitor <image>` traces a live container and, for
-   every syscall as it happens, asks: *was this ever part of normal for this
-   image?* If not, it alerts immediately.
+1. **Learning stage:** `sentri train <image>` executes the known-good workload, tracks all syscalls, and records the syscalls made by the image and their frequency, producing the normality profile of the image (`baselines/<image>.json`). 
+2. **Detection stage:** `sentri run --monitor <image>` executes a live container, traces all its syscalls and, for each syscall, asks whether it is part of the normality of this particular image and alerts if it is not.
 
-The insight is that a compromise almost always has to do something *new at the
-syscall level* — a benign file-processing app that suddenly opens a network
-socket (`socket`/`connect`), rewrites file permissions (`chmod`), or attaches a
-debugger (`ptrace`) is making syscalls its normal profile never contained.
+The insight here is that whenever there is a compromise, it is something *new done at the syscall level*, that is, an otherwise benign file processing application suddenly starting a network connection (`socket/connect`), changing file permissions (`chmod`) or debugging (`ptrace`) is performing new syscalls that its behavioral baseline had never seen before. 
 
-**Link to SIEM/IPS work.** This is the same principle behind anomaly-based IDS/IPS
-and UEBA in a SOC: establish a behavioural baseline, then alert on deviation. Here
-the "log source" is the kernel's syscall stream and the "baseline" is per-image
-instead of per-user/host.
+**Connection to the SIEM/IDS work.** This is the same idea underlying the anomaly-based IDS and UEBA within a SOC: define a behavior baseline and flag when it deviates. The "log source" in our case is the kernel syscall stream and the "baseline" is image-based rather than host/user based.
 <!-- Personalise: cite your SIEM/IPS home-lab and/or dissertation n-gram work here. -->
 
 ---
@@ -183,67 +148,25 @@ Flags go **before** the command. Default command is `/bin/sh`.
 
 ## Implementation notes
 
-### Namespaces — isolating *visibility*
-`sentri run` clones the container into three namespaces: **PID** (`CLONE_NEWPID`
-— the shell is PID 1 and can't see host processes), **UTS** (`CLONE_NEWUTS` — own
-hostname), and **mount** (`CLONE_NEWNS` — own mount table). Because Go's runtime
-is multi-threaded and can't safely enter namespaces in-process, `sentri`
-re-executes its own binary (`/proc/self/exe`) as a hidden `child` that the kernel
-places into the new namespaces — the same "re-exec" pattern Docker's libcontainer
-uses.
+### Namespaces - isolating *visibility*: 
+`sentri run` clones the container into three namespaces: **PID** (`CLONE_NEWPID` - shell is PID 1 and can't see any host processes), **UTS** (`CLONE_NEWUTS` - own hostname), and **mount** (`CLONE_NEWNS` - own mount table). Since Go runtime is multithreaded and can't enter namespaces safely inside the process, `sentri` re-executes itself (`/proc/self/exe`) as a hidden `child` that is inserted by the kernel into the new namespaces - the same "re-exec" pattern as used by Docker libcontainer.
 
-### `pivot_root`, not `chroot` — isolating the filesystem
-`chroot(2)` only changes path resolution and leaves the process attached to the
-host, so a root process can escape it (hold a dir fd outside the new root,
-`chdir("..")` above it, `chroot(".")` back onto the host). `pivot_root(2)` +
-the mount namespace instead swaps the root **mount** and lets `sentri` **unmount
-the old host root** (`MNT_DETACH`) — the host filesystem isn't hidden, it's gone
-from the namespace. See [`isolation/filesystem.go`](isolation/filesystem.go).
+### `pivot_root`, not `chroot`: 
+isolating the filesystem `chroot(2)` only affects path resolution and does not detach the process from the host system, hence a root process may easily break out of it (holding directory file descriptor out of the new root, `chdir("..")` to the parent directory, `chroot(".")` back to the host). `pivot_root(2)` combined with the mount namespace allows for switching the root **mount**, thus making `sentri` **unmount the old host root** (`MNT_DETACH`) - the host filesystem will no longer be accessible from the namespace. See [`isolation/filesystem.go`](isolation/filesystem.go).
 
-### Cgroups v2 — limiting *consumption*
-Namespaces isolate what a process can *see*; cgroups limit what it can *use*.
-`sentri` creates `/sys/fs/cgroup/sentri/<id>/`, delegates the `cpu`+`memory`
-controllers, writes `memory.max`/`cpu.max`, and places the container into the
-cgroup **atomically at clone time** (`CLONE_INTO_CGROUP`) so it's constrained
-from its first instruction. The cgroup is removed on exit (with a `cgroup.kill` +
-retry to beat the kernel's async-release `EBUSY` race). See
-[`isolation/cgroups.go`](isolation/cgroups.go).
+### Cgroups v2 — restricting *usage* Namespaces confine what a process can *access*, but cgroups confine what it can *consume*. `sentri` creates the cgroup hierarchy under `/sys/fs/cgroup/sentri/<id>`, hands off `cpu`+`memory` controllers, sets `memory.max`/`cpu.max`, and places the container into that cgroup **at clone time atomically** (`CLONE_INTO_CGROUP`) so that it is constrained since its very first instructions. The cgroup gets destroyed upon termination (along with retries for `cgroup.kill` to get around kernel’s asynchronous release `EBUSY` bug). See [`isolation/cgroups.go`](isolation/cgroups.go).
 
-### `ptrace`, not `seccomp` — tracing syscalls
-`ptrace(PTRACE_SYSCALL)` sees **every** syscall with its arguments and can read
-tracee memory (so paths like `openat("/etc/os-release")` are decoded) — exactly
-what a *learn-and-detect* system needs. seccomp-BPF is lower-overhead and can
-*block*, but its filter can't dereference pointers. The production design is the
-hybrid (seccomp `RET_TRACE` fast-pathing into ptrace). Cost: ~2× wall-time on a
-syscall-heavy workload (two context switches per syscall). The tracer is a single
-locked-OS-thread loop that follows `fork`/`vfork`/`clone` children and detects
-syscall-entry via the kernel's `-ENOSYS` sentinel. See
-[`monitor/tracer_linux_amd64.go`](monitor/tracer_linux_amd64.go).
+### `ptrace`, not `seccomp` — syscall tracing `ptrace(PTRACE_SYSCALL)` intercepts **all** syscalls with their arguments and can read memory from the tracee process (thus interpreting syscalls like `openat("/etc/os-release")`) – exactly what a *learning and detection* tool requires. seccomp+BPF is lower-overhead and can block, but the filter cannot dereference pointers. The production version is the hybrid (seccomp `RET_TRACE` and fast path to `ptrace`). Overhead: ~2× wall-time for a syscall-intensive workload (two context switches per syscall). Tracer is a single locked OS thread running in a loop, following `fork`/`vfork`/`clone` children and detecting a syscall entry based on `-ENOSYS` kernel sentinel. See implementation in [`monitor/tracer_linux_amd64.go`](monitor/tracer_linux_amd64.go).
 
-### Baseline — a per-syscall frequency profile
-The baseline is a map of syscall name → count (plus totals), keyed by image.
-It's order-independent, tiny, accumulates across training runs, and directly
-answers the detector's question ("seen before?"). A sequence/**bigram** model
-(ordered pairs — catches anomalous *ordering*) is a documented future extension,
-kept out of the MVP on purpose. See [`monitor/baseline.go`](monitor/baseline.go).
+### Baseline — per-syscall frequency profile The baseline is a syscall name → count (and counts) mapping, indexed by image. It's order-insensitive, small, incremental, and directly answers the detector's question ("seen before?"). A sequence/ **bigram** model (ordered pairs — finds unusual **ordering**) is a planned future extension deliberately omitted from MVP. See [`monitor/baseline.go`](monitor/baseline.go). 
 
-### Anomaly rule — stated exactly
-A syscall is flagged **iff its name was never observed in the baseline for that
-image** ("unknown-syscall" rule). No threshold, no magic number: a workload
-matching training yields zero alerts; a compromise doing something new is caught.
-Alerts are de-duplicated to one line per distinct syscall for readability. A
-frequency/rate rule is available in principle but left off to avoid false
-positives. See [`monitor/detector.go`](monitor/detector.go).
+### Anomaly rule — specified exactly A syscall is reported **if and only if the syscall name was never seen before in the baseline for this image** ("unknown-syscall" rule). No threshold, no black magic: a system mirroring training receives no alarms; an attack executing something unseen gets detected. Alarms are deduplicated to one row per unique syscall. Frequency/rate-based rules are supported but not included to minimize false positives. See [`monitor/detector.go`](monitor/detector.go).
 
 ---
 
 ## Testing
 
-Kernel-dependent parts (namespaces, cgroups, ptrace) are verified by running real
-containers and asserting on observable outcomes (PID 1 inside, hostname
-isolation, enforced limits, alerts firing). The **pure logic** — baseline
-aggregation and anomaly scoring — has proper unit tests fed synthetic syscall
-logs, runnable on any platform:
+The kernel-specific components (namespaces, cgroups, ptrace) can be validated via containerization testing by actually running containers and checking for observable results (PID 1 in there, host name isolation, limits enforced, alarms triggered). The **pure logic** – basic aggregation and anomaly scoring – is tested with synthetic syscall logs properly through unit tests:
 
 ```bash
 go test ./monitor
@@ -253,28 +176,14 @@ go test ./monitor
 
 ## Limitations and what this is *not*
 
-Being explicit here is deliberate — overclaiming security guarantees would be the
-real red flag.
+These points will clarify what to expect. This was done intentionally – any other assumptions would have been a red flag right there.
 
-- **Not a production sandbox.** The container runs as **real root with full
-  capabilities** and the entire syscall surface. Real hardening needs a **user
-  namespace** (so container-root ≠ host-root), **capability dropping**, and a
-  **seccomp** allowlist — none of which `sentri` implements.
-- **Detection, not prevention.** `sentri` *flags* anomalous syscalls; it does not
-  *block* them. Blocking is seccomp enforcement — a natural next step, not built.
-- **`ptrace` has real costs.** ~2× overhead on syscall-heavy workloads, and
-  ptrace-based tracing has known bypasses; it's an observation tool here, not a
-  security boundary.
-- **Baseline trade-offs are inherent.** The profile is only as good as the
-  training workload: too narrow → benign-but-unseen behaviour looks anomalous
-  (false positives); too broad → real compromises blend in (false negatives). The
-  unknown-syscall rule also can't catch a compromise that only *reorders* or
-  *over-uses* already-normal syscalls — that's what the bigram/rate extensions
-  would address.
-- **No networking or OCI images.** No bridge/veth/NAT; no registry client (you
-  supply the rootfs). Both are noted non-goals.
-- **linux/amd64 only.** Syscall numbers and register layout are architecture-
-  specific.
+- **It’s not a production sandbox.** It runs as **root with capabilities** and full syscall interface. Real hardening requires a **user namespace** (thus container-root is not equal to host-root), capability dropping and seccomp allowlist – features which `sentri` doesn’t support.
+- **Detection vs Prevention.** `sentri` *detects* anomalous syscalls but doesn't *prevents* them. Blocking is seccomp enforcement – a logical next step, which is currently not supported.
+- **`ptrace` carries a penalty.** 2x overhead on syscall-heavy applications, and ptrace-based tracing methods have known bypasses; `sentri` uses it just for monitoring.
+- **Trade-offs in baseline are inevitable.** Profile quality depends on training workload: too narrow – behavior that is normal for the application but not covered in the training dataset may appear to be anomalous (false positives); too broad – anomalies will blend with the normal behavior (false negatives). And unknown syscall rule cannot detect attacks which reorder or overload the existing normal syscalls either.
+- **Not designed for networking or container images.** No bridges or veth; no registry client. Both considered non-goals.
+- **Only linux/amd64 supported.** Syscalls depend on system architecture.
 
 ---
 
@@ -289,7 +198,4 @@ Built milestone by milestone against [`docs/spec.md`](docs/spec.md):
 - [x] **M5** — Baseline learner (`sentri train`)
 - [x] **M6** — Real-time anomaly detection (`sentri run --monitor`) + demo
 - [x] **M7** — Documentation and polish
-
-**Possible next steps:** seccomp enforcement (block, not just detect); a
-bigram/sequence baseline; a user namespace + capability drop; a network
-namespace; a webhook alert sink.
+**Potential future features to consider include:** seccomp filtering for blocking behavior, a sequence-based baseline, user namespace isolation with dropped capabilities, network namespace support, and webhooks for notifications.
